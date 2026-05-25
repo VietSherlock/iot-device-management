@@ -1,4 +1,5 @@
 from datetime import datetime
+import uuid
 
 
 DEFAULT_COMMANDS = [
@@ -43,6 +44,17 @@ DEFAULT_COMMANDS = [
                 "action": "status",
             },
             "timeout": 10,
+        },
+    },
+    {
+        "name": "Handshake",
+        "payload": {
+            "action": "handshake",
+            "clientId": str(uuid.uuid4()),
+            "sessionId": str(uuid.uuid4()),
+            "capabilities": ["ping", "subscribe", "echo"],
+            "protocolVersion": "1.0",
+            "timestamp": datetime.now().isoformat(),
         },
     },
 ]
