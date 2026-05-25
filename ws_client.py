@@ -1,5 +1,7 @@
 import json
 import threading
+import uuid
+from datetime import datetime
 from typing import Callable, Optional
 
 from websocket import WebSocketApp
@@ -18,6 +20,7 @@ class WebSocketManager:
         self.ws_app = None
         self.ws_thread = None
         self.connected = False
+        self.handshake_sent = False
 
     def connect(self, ws_url: str) -> None:
         if self.connected:
@@ -52,6 +55,7 @@ class WebSocketManager:
             return
 
         self.logger.log("Disconnecting WebSocket...")
+        self.handshake_sent = False
         try:
             self.ws_app.close()
         except Exception as exc:
@@ -74,9 +78,54 @@ class WebSocketManager:
         if self.on_status_change:
             self.on_status_change(value)
 
+    def _send_handshake(self) -> None:
+        """Auto-send handshake message after connection."""
+        if self.handshake_sent:
+            self.logger.log("Handshake already sent, skipping duplicate.")
+            return
+
+        from utilities import DEFAULT_COMMANDS
+        handshake_payload = DEFAULT_COMMANDS[5]["payload"].copy()
+        
+        # Generate fresh session identifiers for this connection
+        handshake_payload["clientId"] = str(uuid.uuid4())
+        handshake_payload["sessionId"] = str(uuid.uuid4())
+        handshake_payload["timestamp"] = datetime.now().isoformat()
+        
+        if not self._validate_handshake_payload(handshake_payload):
+            self.logger.log("Handshake payload validation failed.")
+            return
+
+        try:
+            raw_payload = json.dumps(handshake_payload)
+            self.ws_app.send(raw_payload)
+            self.handshake_sent = True
+            self.logger.log(f"Sending handshake: {raw_payload}")
+        except Exception as exc:
+            self.logger.log(f"Failed to send handshake: {exc}")
+
+    def _validate_handshake_payload(self, payload: dict) -> bool:
+        """Validate handshake payload has required fields."""
+        required_fields = ["action", "clientId", "sessionId", "capabilities", "protocolVersion", "timestamp"]
+        for field in required_fields:
+            if field not in payload:
+                self.logger.log(f"Handshake validation failed: missing field '{field}'")
+                return False
+        
+        if payload.get("action") != "handshake":
+            self.logger.log("Handshake validation failed: action must be 'handshake'")
+            return False
+        
+        return True
+
+    def _on_handshake_response(self, response_payload: dict) -> None:
+        """Handle handshake response from server."""
+        self.logger.log(f"Handshake acknowledged: {json.dumps(response_payload)}")
+
     def _on_open(self, _ws) -> None:
         self._set_connected(True)
         self.logger.log("WebSocket connected.")
+        self._send_handshake()
 
     def _on_message(self, _ws, message: str) -> None:
         if self.on_message:
